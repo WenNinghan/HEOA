@@ -11,6 +11,8 @@
 
 针对原论文在强非线性不等式约束边界附近易出现不可行解振荡的问题，本项目在标准 HEOA 的 **探索阶段（Exploration）** 与 **发展阶段（Development）** 基础上，引入了 **Deb 可行性优先准则**、**动态 $`\epsilon`$-约束松弛调度**、**自适应罚函数缩放** 以及 **可行域方向修复算子（Candidate Repair）**，在 30 次独立随机实验中实现了 **100% 严格可行率（30/30 Feasible）** 与稳定的高精度收敛。
 
+> **Ongoing Research Extension (RHEOA · Under Revision)**: 本仓库公开基础 HEOA 算法复现与三杆桁架约束处理基准；面向城市多水源联合配置的改进型多目标 **RHEOA** 算法及完整实验代码处于审稿修改阶段（*In Revision*），论文接收后将同步开源。相关代理辅助多目标进化基准可参见 [EvoOpt-Surrogate-Bench](https://github.com/WenNinghan/EvoOpt-Surrogate-Bench)。
+
 ---
 
 ## 2. Algorithm Formulation · 核心数学机制
