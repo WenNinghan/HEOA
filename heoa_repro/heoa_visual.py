@@ -1,12 +1,17 @@
+from __future__ import annotations
+
 import argparse
 from dataclasses import dataclass
-from math import gamma, sin, pi
+from math import pi
 from pathlib import Path
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Dict, Tuple
 
 import numpy as np
 
 try:
+    import matplotlib
+
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib import cm
     from matplotlib.patches import Patch
@@ -14,6 +19,29 @@ except ImportError:  # pragma: no cover
     plt = None
     cm = None
     Patch = None
+
+try:
+    from heoa_repro.heoa_core import (
+        exploration_step,
+        explorer_step,
+        follower_step,
+        leader_step,
+        levy_flight,
+        logistic_chaos_init,
+        loser_step,
+        split_role_indices,
+    )
+except ImportError:  # pragma: no cover - direct script execution from heoa_repro/
+    from heoa_core import (
+        exploration_step,
+        explorer_step,
+        follower_step,
+        leader_step,
+        levy_flight,
+        logistic_chaos_init,
+        loser_step,
+        split_role_indices,
+    )
 
 JOURNAL_PALETTE = {
     "navy": "#1B4F72",
@@ -31,7 +59,7 @@ def _configure_journal_style():
         return
     plt.rcParams.update({
         "font.family": "serif",
-        "font.serif": ["Times New Roman", "STIXGeneral", "DejaVu Serif"],
+        "font.serif": ["Times New Roman", "STIXGeneral", "Liberation Serif", "DejaVu Serif"],
         "font.weight": "bold",
         "axes.labelweight": "bold",
         "axes.titleweight": "bold",
@@ -79,10 +107,10 @@ def _style_legend(leg):
         frame.set_facecolor("#FFFFFF")
         frame.set_alpha(0.96)
     for txt in leg.get_texts():
-        txt.set_fontfamily("Times New Roman")
+        txt.set_fontfamily("serif")
         txt.set_fontweight("bold")
     if leg.get_title() is not None:
-        leg.get_title().set_fontfamily("Times New Roman")
+        leg.get_title().set_fontfamily("serif")
         leg.get_title().set_fontweight("bold")
 
 
@@ -99,10 +127,14 @@ def _finalize_journal_figure(fig):
             if is_cbar:
                 ax.tick_params(direction="in", length=3.5, width=1.1, colors="#111111")
             else:
-                ax.tick_params(axis="both", which="major", direction="in", top=True, right=True,
-                               bottom=True, left=True, length=4.5, width=1.2, colors="#111111")
-                ax.tick_params(axis="both", which="minor", direction="in", top=True, right=True,
-                               bottom=True, left=True, length=2.5, width=0.9, colors="#111111")
+                ax.tick_params(
+                    axis="both", which="major", direction="in", top=True, right=True,
+                    bottom=True, left=True, length=4.5, width=1.2, colors="#111111",
+                )
+                ax.tick_params(
+                    axis="both", which="minor", direction="in", top=True, right=True,
+                    bottom=True, left=True, length=2.5, width=0.9, colors="#111111",
+                )
         elif is_3d:
             for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
                 axis.pane.fill = True
@@ -112,45 +144,45 @@ def _finalize_journal_figure(fig):
                 axis._axinfo["grid"]["linestyle"] = ":"
                 axis._axinfo["grid"]["linewidth"] = 0.7
 
-        ax.title.set_fontfamily("Times New Roman")
+        ax.title.set_fontfamily("serif")
         ax.title.set_fontweight("bold")
-        ax.xaxis.label.set_fontfamily("Times New Roman")
+        ax.xaxis.label.set_fontfamily("serif")
         ax.xaxis.label.set_fontweight("bold")
-        ax.yaxis.label.set_fontfamily("Times New Roman")
+        ax.yaxis.label.set_fontfamily("serif")
         ax.yaxis.label.set_fontweight("bold")
-        ax.xaxis.get_offset_text().set_fontfamily("Times New Roman")
+        ax.xaxis.get_offset_text().set_fontfamily("serif")
         ax.xaxis.get_offset_text().set_fontweight("bold")
-        ax.yaxis.get_offset_text().set_fontfamily("Times New Roman")
+        ax.yaxis.get_offset_text().set_fontfamily("serif")
         ax.yaxis.get_offset_text().set_fontweight("bold")
 
         if is_3d:
-            ax.zaxis.label.set_fontfamily("Times New Roman")
+            ax.zaxis.label.set_fontfamily("serif")
             ax.zaxis.label.set_fontweight("bold")
-            ax.zaxis.get_offset_text().set_fontfamily("Times New Roman")
+            ax.zaxis.get_offset_text().set_fontfamily("serif")
             ax.zaxis.get_offset_text().set_fontweight("bold")
 
         for tick in list(ax.xaxis.get_major_ticks()) + list(ax.yaxis.get_major_ticks()):
-            tick.label1.set_fontfamily("Times New Roman")
+            tick.label1.set_fontfamily("serif")
             tick.label1.set_fontweight("bold")
-            tick.label2.set_fontfamily("Times New Roman")
+            tick.label2.set_fontfamily("serif")
             tick.label2.set_fontweight("bold")
 
         for lbl in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
-            lbl.set_fontfamily("Times New Roman")
+            lbl.set_fontfamily("serif")
             lbl.set_fontweight("bold")
         if is_3d:
             for lbl in ax.get_zticklabels():
-                lbl.set_fontfamily("Times New Roman")
+                lbl.set_fontfamily("serif")
                 lbl.set_fontweight("bold")
 
         for txt in ax.texts:
-            txt.set_fontfamily("Times New Roman")
+            txt.set_fontfamily("serif")
             txt.set_fontweight("bold")
 
         _style_legend(ax.get_legend())
 
     for txt in fig.texts:
-        txt.set_fontfamily("Times New Roman")
+        txt.set_fontfamily("serif")
         txt.set_fontweight("bold")
     for leg in fig.legends:
         _style_legend(leg)
@@ -167,36 +199,17 @@ class HEOAConfig:
     snapshot_every: int = 20
 
 
-def logistic_chaos_init(n: int, dim: int, lb: np.ndarray, ub: np.ndarray, alpha: float, rng: np.random.Generator):
-    x = rng.random(dim)
-    pop = np.empty((n, dim), dtype=float)
-    for i in range(n):
-        x = alpha * x * (1.0 - x)
-        pop[i] = x
-    return lb + (ub - lb) * pop
-
-
-def levy_flight(dim: int, gamma_val: float, rng: np.random.Generator):
-    sigma = (gamma(1 + gamma_val) * sin(pi * gamma_val / 2) /
-             (gamma((1 + gamma_val) / 2) * gamma_val * 2 ** ((gamma_val - 1) / 2))) ** (1 / gamma_val)
-    u = rng.normal(0, sigma, size=dim)
-    v = rng.normal(0, 1, size=dim)
-    return u / (np.abs(v) ** (1 / gamma_val))
-
-
 def split_roles(rank_idx: np.ndarray, n: int):
-    n_leader = int(0.4 * n)
-    n_explorer = int(0.4 * n)
-    n_follower = int(0.1 * n)
-    leaders = rank_idx[:n_leader]
-    explorers = rank_idx[n_leader:n_leader + n_explorer]
-    followers = rank_idx[n_leader + n_explorer:n_leader + n_explorer + n_follower]
-    losers = rank_idx[n_leader + n_explorer + n_follower:]
-    return leaders, explorers, followers, losers
+    return split_role_indices(rank_idx, n)
 
 
 def sphere(x: np.ndarray) -> float:
     return float(np.sum(x ** 2))
+
+
+def shifted_sphere(x: np.ndarray, shift: float = 20.0) -> float:
+    """Shifted Sphere with global optimum at x* = [shift, ..., shift]."""
+    return float(np.sum((x - shift) ** 2))
 
 
 def rastrigin(x: np.ndarray) -> float:
@@ -205,8 +218,12 @@ def rastrigin(x: np.ndarray) -> float:
 
 def ackley(x: np.ndarray) -> float:
     n = x.size
-    return float(-20 * np.exp(-0.2 * np.sqrt(np.sum(x ** 2) / n))
-                 - np.exp(np.sum(np.cos(2 * np.pi * x)) / n) + 20 + np.e)
+    return float(
+        -20 * np.exp(-0.2 * np.sqrt(np.sum(x ** 2) / n))
+        - np.exp(np.sum(np.cos(2 * np.pi * x)) / n)
+        + 20
+        + np.e
+    )
 
 
 def griewank(x: np.ndarray) -> float:
@@ -220,6 +237,7 @@ def rosenbrock(x: np.ndarray) -> float:
 
 BENCHMARKS: Dict[str, Tuple[Callable[[np.ndarray], float], Tuple[float, float]]] = {
     "sphere": (sphere, (-100.0, 100.0)),
+    "shifted_sphere": (shifted_sphere, (-100.0, 100.0)),
     "rastrigin": (rastrigin, (-5.12, 5.12)),
     "ackley": (ackley, (-32.0, 32.0)),
     "griewank": (griewank, (-600.0, 600.0)),
@@ -235,9 +253,12 @@ def heoa_optimize(
     cfg: HEOAConfig,
 ):
     rng = np.random.default_rng(cfg.seed)
+    lb = np.asarray(lb, dtype=float)
+    ub = np.asarray(ub, dtype=float)
     x = logistic_chaos_init(cfg.n_pop, dim, lb, ub, cfg.alpha, rng)
 
-    f = np.array([func(xi) for xi in x])
+    f = np.array([func(xi) for xi in x], dtype=float)
+    n_obj_evals = int(cfg.n_pop)
     best_idx = int(np.argmin(f))
     x_best = x[best_idx].copy()
     f_best = float(f[best_idx])
@@ -250,6 +271,7 @@ def heoa_optimize(
         "best_x": [],
         "stage": [],
         "snapshots": [],
+        "n_obj_evals": n_obj_evals,
     }
 
     for t in range(1, cfg.max_iter + 1):
@@ -263,44 +285,26 @@ def heoa_optimize(
             roles = (len(leaders), len(explorers), len(followers), len(losers))
 
             for i in leaders:
-                r = rng.random()
-                if r < cfg.a:
-                    x_new = omega * x[i] * np.exp(-t / (rng.random() * cfg.max_iter))
-                else:
-                    r_n = rng.normal(0.0, 1.0, size=dim)
-                    x_new = omega * x[i] + r_n * np.ones(dim)
-                x[i] = np.clip(x_new, lb, ub)
+                x[i] = leader_step(x[i], omega, t, cfg.max_iter, cfg.a, lb, ub, rng)
 
-            x_worst = x[order[-1]]
+            x_worst = x[order[-1]].copy()
             for rank, i in enumerate(explorers, start=1):
-                r_n = rng.normal(0.0, 1.0, size=dim)
-                x_new = r_n * np.exp((x_worst ** 2 - x[i] ** 2) / (rank ** 2))
-                x[i] = np.clip(x_new, lb, ub)
+                x[i] = explorer_step(x[i], x_worst, rank, lb, ub, rng)
 
             for i in followers:
-                r_d = rng.uniform(1.0, dim)
-                x_new = x[i] + omega * r_d * (x_best - x[i])
-                x[i] = np.clip(x_new, lb, ub)
+                x[i] = follower_step(x[i], x_best, omega, lb, ub, rng)
 
             for i in losers:
-                r_n = rng.normal(0.0, 1.0, size=dim)
-                x_new = x_best + (x_best - x[i]) * r_n
-                x[i] = np.clip(x_new, lb, ub)
+                x[i] = loser_step(x[i], x_best, lb, ub, rng)
         else:
             roles = (0, 0, 0, 0)
             for i in range(cfg.n_pop):
-                beta = 0.2 * (1.0 - t / cfg.max_iter) ** t * (x[i] - x_mean)
-                delta = rng.uniform(100.0, 2000.0)
-                fjump = np.abs((ub - lb)) / delta
-                fjump = np.where(fjump == 0.0, 1e-6, fjump)
-                jump = np.floor(rng.random(dim) / fjump) * fjump
-                x_new = (beta * (1.0 - t / cfg.max_iter) * (x[i] - x_best)
-                         * levy_flight(dim, cfg.gamma_val, rng)
-                         + x_best * (1.0 - t / cfg.max_iter)
-                         + (x_mean - x_best) * jump)
-                x[i] = np.clip(x_new, lb, ub)
+                x[i] = exploration_step(
+                    x[i], x_best, x_mean, t, cfg.max_iter, lb, ub, cfg.gamma_val, rng
+                )
 
-        f = np.array([func(xi) for xi in x])
+        f = np.array([func(xi) for xi in x], dtype=float)
+        n_obj_evals += int(cfg.n_pop)
         best_idx = int(np.argmin(f))
         if f[best_idx] < f_best:
             f_best = float(f[best_idx])
@@ -317,6 +321,7 @@ def heoa_optimize(
         if cfg.snapshot_every > 0 and (t % cfg.snapshot_every == 0 or t == 1 or t == cfg.max_iter):
             history["snapshots"].append((t, x.copy(), f.copy(), stage))
 
+    history["n_obj_evals"] = n_obj_evals
     return x_best, f_best, history
 
 
@@ -429,25 +434,31 @@ def plot_results_2d(
     mean_c = np.maximum(np.array(history["mean_f"], dtype=float), eps_floor)
     iters = np.arange(1, len(best_c) + 1)
     switch = len(iters) / 4.0
+    switch_int = int(switch)
+    markevery = max(1, len(iters) // 12)
 
     fig, ax = plt.subplots(figsize=(7.8, 4.9))
     ax.axvspan(1, switch, color=JOURNAL_PALETTE["navy"], alpha=0.045, zorder=0)
     ax.axvspan(switch, len(iters), color=JOURNAL_PALETTE["emerald"], alpha=0.035, zorder=0)
-    ax.axvline(switch, color=JOURNAL_PALETTE["emerald"], linestyle="-.", linewidth=1.35,
-               label=rf"Stage Switch ($t = {int(switch)}$)", zorder=2)
-    ax.axhline(eps_floor, color=JOURNAL_PALETTE["slate"], linestyle=":", linewidth=1.15,
-               label=r"Machine Floor ($10^{-16}$)", zorder=2)
+    ax.axvline(
+        switch, color=JOURNAL_PALETTE["emerald"], linestyle="-.", linewidth=1.35,
+        label=rf"Stage Switch ($t = {switch_int}$)", zorder=2,
+    )
+    ax.axhline(
+        eps_floor, color=JOURNAL_PALETTE["slate"], linestyle=":", linewidth=1.15,
+        label=r"Machine Floor ($10^{-16}$)", zorder=2,
+    )
     ax.plot(
         iters, best_c,
         color=JOURNAL_PALETTE["navy"], linestyle="-", linewidth=2.25,
-        marker="o", markevery=25, markersize=5.2,
+        marker="o", markevery=markevery, markersize=5.2,
         markerfacecolor="#FFFFFF", markeredgewidth=1.6,
         label=r"Best Fitness $f(\mathbf{x}_{\mathrm{best}})$", zorder=4,
     )
     ax.plot(
         iters, mean_c,
         color=JOURNAL_PALETTE["crimson"], linestyle="--", linewidth=1.85,
-        marker="s", markevery=25, markersize=4.6,
+        marker="s", markevery=markevery, markersize=4.6,
         markerfacecolor="#FFFFFF", markeredgewidth=1.4, alpha=0.92,
         label=r"Mean Fitness $\bar{f}(t)$", zorder=3,
     )
@@ -480,12 +491,13 @@ def plot_results_2d(
     div_top = max(float(div_arr.max()), 1.0) * 1.22
     axes[0].set_ylim(-0.04 * div_top, div_top)
     axes[0].text(
-        switch * 0.50, div_top * 0.88, r"Exploration ($t \leq 75$)",
+        switch * 0.50, div_top * 0.88,
+        rf"Exploration ($t \leq {switch_int}$)",
         fontsize=9.2, color=JOURNAL_PALETTE["navy"], ha="center", va="center",
     )
     axes[0].text(
         switch + (len(iters) - switch) * 0.50, div_top * 0.88,
-        r"Development ($t > 75$)",
+        rf"Development ($t > {switch_int}$)",
         fontsize=9.2, color=JOURNAL_PALETTE["emerald"], ha="center", va="center",
     )
     axes[0].set_title(r"(a) Population Spatial Diversity $D(t)$ Evolution", fontsize=11.8, pad=7)
@@ -538,14 +550,20 @@ def plot_results_2d(
         if np.any(dev_mask):
             l_val = float(roles[dev_mask, 0][0])
             e_val = float(roles[dev_mask, 1][0])
-            axes[1].text(mid_dev, l_val * 0.50, rf"Leaders ($40\%, n={int(l_val)}$)",
-                         fontsize=8.8, color="#FFFFFF", ha="center", va="center")
-            axes[1].text(mid_dev, l_val + e_val * 0.50, rf"Explorers ($40\%, n={int(e_val)}$)",
-                         fontsize=8.8, color="#FFFFFF", ha="center", va="center")
+            axes[1].text(
+                mid_dev, l_val * 0.50, rf"Leaders ($40\%, n={int(l_val)}$)",
+                fontsize=8.8, color="#FFFFFF", ha="center", va="center",
+            )
+            axes[1].text(
+                mid_dev, l_val + e_val * 0.50, rf"Explorers ($40\%, n={int(e_val)}$)",
+                fontsize=8.8, color="#FFFFFF", ha="center", va="center",
+            )
 
         role_handles = [
-            Patch(facecolor=JOURNAL_PALETTE["slate"], edgecolor=JOURNAL_PALETTE["navy"], alpha=0.40,
-                  label="Unified Cohort"),
+            Patch(
+                facecolor=JOURNAL_PALETTE["slate"], edgecolor=JOURNAL_PALETTE["navy"], alpha=0.40,
+                label="Unified Cohort",
+            ),
             Patch(facecolor=JOURNAL_PALETTE["crimson"], alpha=0.82, label=r"Leaders ($40\%$)"),
             Patch(facecolor=JOURNAL_PALETTE["navy"], alpha=0.82, label=r"Explorers ($40\%$)"),
             Patch(facecolor=JOURNAL_PALETTE["emerald"], alpha=0.86, label=r"Followers ($10\%$)"),
@@ -553,13 +571,17 @@ def plot_results_2d(
         ]
         axes[1].set_xlim(1, len(iters))
         axes[1].set_ylim(0, n_total * 1.32)
-        axes[1].set_title(rf"(b) Two-Stage Cohort Role Stratification ($N = {n_total}$)",
-                          fontsize=11.8, pad=7)
+        axes[1].set_title(
+            rf"(b) Two-Stage Cohort Role Stratification ($N = {n_total}$)",
+            fontsize=11.8, pad=7,
+        )
         axes[1].set_ylabel(r"Cohort Allocation $N_k$", fontsize=11.0)
         axes[1].set_xlabel(r"Iteration $t$", fontsize=11.5)
         axes[1].grid(True)
-        axes[1].legend(handles=role_handles, loc="upper center", bbox_to_anchor=(0.5, 0.985),
-                       ncol=3, fontsize=8.2, columnspacing=0.9, handletextpad=0.4)
+        axes[1].legend(
+            handles=role_handles, loc="upper center", bbox_to_anchor=(0.5, 0.985),
+            ncol=3, fontsize=8.2, columnspacing=0.9, handletextpad=0.4,
+        )
 
     fig.tight_layout()
     _finalize_journal_figure(fig)
@@ -579,10 +601,14 @@ def plot_results_nd(history: Dict, out_dir: Path, title: str):
     iters = np.arange(1, len(best_c) + 1)
 
     fig, ax = plt.subplots(figsize=(7.8, 4.8))
-    ax.plot(iters, best_c, color=JOURNAL_PALETTE["navy"], linewidth=2.2,
-            label=r"Best Fitness $f(\mathbf{x}_{\mathrm{best}})$")
-    ax.plot(iters, mean_c, color=JOURNAL_PALETTE["crimson"], linestyle="--", linewidth=1.8,
-            alpha=0.9, label=r"Mean Fitness $\bar{f}(t)$")
+    ax.plot(
+        iters, best_c, color=JOURNAL_PALETTE["navy"], linewidth=2.2,
+        label=r"Best Fitness $f(\mathbf{x}_{\mathrm{best}})$",
+    )
+    ax.plot(
+        iters, mean_c, color=JOURNAL_PALETTE["crimson"], linestyle="--", linewidth=1.8,
+        alpha=0.9, label=r"Mean Fitness $\bar{f}(t)$",
+    )
     ax.set_yscale("log")
     ax.set_xlim(1, len(iters))
     ax.set_title(rf"{title}: Convergence Curve", fontsize=12.5, pad=10)
@@ -596,8 +622,10 @@ def plot_results_nd(history: Dict, out_dir: Path, title: str):
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(7.8, 4.8))
-    ax.plot(iters, history["diversity"], color=JOURNAL_PALETTE["navy"], linewidth=2.1,
-            label=r"Spatial Diversity $D(t)$")
+    ax.plot(
+        iters, history["diversity"], color=JOURNAL_PALETTE["navy"], linewidth=2.1,
+        label=r"Spatial Diversity $D(t)$",
+    )
     ax.set_xlim(1, len(iters))
     ax.set_title(rf"{title}: Population Spatial Diversity", fontsize=12.5, pad=10)
     ax.set_xlabel(r"Iteration $t$", fontsize=11.5)
@@ -635,7 +663,8 @@ def main():
     x_best, f_best, history = heoa_optimize(func, args.dim, lb, ub, cfg)
 
     out_dir = Path(args.out)
-    title = rf"HEOA on {args.func.capitalize()} ($D={args.dim}$)"
+    label_name = args.func.replace("_", " ").title()
+    title = rf"HEOA on {label_name} ($D={args.dim}$)"
     if args.dim == 2:
         plot_results_2d(func, lb, ub, history, out_dir, title)
     else:
@@ -650,8 +679,9 @@ def main():
             f"best_x: {np.array2string(x_best, precision=4)}",
             f"n_pop: {args.n_pop}",
             f"max_iter: {args.max_iter}",
+            f"n_obj_evals: {history['n_obj_evals']}",
             f"seed: {args.seed}",
-        ]),
+        ]) + "\n",
         encoding="utf-8",
     )
 
